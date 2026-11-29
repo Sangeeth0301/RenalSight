@@ -90,31 +90,34 @@ def draw(ax_top, ax_bot, p, i, tg, P, off, k):
     return sum(ins), len(ins), mae, ens, q, t0
 
 
-def main():
+def main(ncols: int = 3, figsize=(16, 15.5), out: str = "real_forecasts_12.png", tiles: bool = True):
+    """ncols=3 is the 4x3 sheet; ncols=4 (3 rows, figsize about 17x9.5) is the wide version for two-column papers."""
     style()
     P = rd.load_params()
     off_fn = lopo_offsets()
     rows = pick(12)
-    fig = plt.figure(figsize=(16, 15.5))
-    outer = fig.add_gridspec(4, 3, hspace=0.42, wspace=0.18)
+    fig = plt.figure(figsize=figsize)
+    outer = fig.add_gridspec(-(-12 // ncols), ncols, hspace=0.42, wspace=0.18)
     stats, paths = [], []
     for k, (p, i, tg) in enumerate(rows, 1):
-        sg = outer[(k - 1) // 3, (k - 1) % 3].subgridspec(2, 1, height_ratios=[3.2, 1], hspace=0.08)
+        sg = outer[(k - 1) // ncols, (k - 1) % ncols].subgridspec(2, 1, height_ratios=[3.2, 1], hspace=0.08)
         a1, a2 = fig.add_subplot(sg[0]), fig.add_subplot(sg[1])
         a1.tick_params(labelbottom=False)
         stats.append(draw(a1, a2, p, i, tg, P, off_fn(p["id"]), k))
         if k == 1:
             h, l = a1.get_legend_handles_labels(); h2, l2 = a2.get_legend_handles_labels()
+        if not tiles:
+            continue
         f2 = plt.figure(figsize=(4.4, 3.6)); g2 = f2.add_gridspec(2, 1, height_ratios=[3.2, 1], hspace=0.08)
         b1, b2 = f2.add_subplot(g2[0]), f2.add_subplot(g2[1]); b1.tick_params(labelbottom=False)
         draw(b1, b2, p, i, tg, P, off_fn(p["id"]), k)
         paths.append(save(f2, f"{OUTD}/real_forecast_{k:02d}.png"))
-    fig.legend(h + h2, l + l2, loc="lower center", ncol=5, frameon=False, bbox_to_anchor=(0.5, 0.045), fontsize=8)
+    fig.legend(h + h2, l + l2, loc="lower center", ncol=5, frameon=False, bbox_to_anchor=(0.5, 0.045 if ncols == 3 else 0.0), fontsize=8)
     stats = [s[:3] for s in stats]
     inside = sum(s[0] for s in stats); tot = sum(s[1] for s in stats)
     fig.suptitle(f"Twelve real kidney trajectories (MIMIC-IV demo) forecast by SALT-FG (simulation-fitted, noise scales adapted on the other real patients): {inside} of {tot} later labs fall inside the calibrated 80% band "
                  f"({inside / tot:.0%}); bottom strips: hidden-regime posterior as each lab arrives", fontweight="bold", y=0.915, fontsize=10)
-    paths.insert(0, save(fig, f"{OUTD}/real_forecasts_12.png"))
+    paths.insert(0, save(fig, f"{OUTD}/{out}"))
     pd.DataFrame([dict(patient=k, inside=s[0], labs=s[1], mae=round(s[2], 2)) for k, s in enumerate(stats, 1)]).to_csv(RES / "tables" / "real_forecasts_12.csv", index=False)
     return paths
 

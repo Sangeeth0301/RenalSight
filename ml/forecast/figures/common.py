@@ -35,7 +35,40 @@ def style():
 
 
 def save(fig, rel: str, pad: float = 0.04):
-    p = FIG / rel
+    """Save under results/figures. FORECAST_FIG_OUT and FORECAST_FIG_FMT (e.g. pdf) redirect the output, for vector copies used in papers."""
+    import os
+    out, fmt = os.environ.get("FORECAST_FIG_OUT"), os.environ.get("FORECAST_FIG_FMT")
+    p = (Path(out) if out else FIG) / rel
+    if fmt:
+        p = p.with_suffix("." + fmt)
+    if os.environ.get("FORECAST_FIG_NOTITLE") and getattr(fig, "_suptitle", None) is not None:
+        fig._suptitle.set_visible(False)              # papers carry the title in the caption instead
+    if os.environ.get("FORECAST_FIG_NOTITLE") == "all":       # also drop long axis titles and figure footnotes
+        for ax in fig.axes:
+            if len(ax.get_title()) > 60:
+                ax.set_title("")
+        for t in fig.texts:
+            t.set_visible(False)
+    rename = os.environ.get("FORECAST_FIG_RENAME")     # e.g. "SALT-FG=Proposed network": relabel the method in legends, ticks and titles
+    if rename:
+        old, new = rename.split("=", 1)
+        fig.canvas.draw()
+        for ax in fig.axes:
+            for get, setter in ((ax.get_xticklabels, ax.set_xticklabels), (ax.get_yticklabels, ax.set_yticklabels)):
+                labs = [t.get_text() for t in get()]
+                if any(old in s for s in labs):
+                    ticks = ax.get_xticks() if setter == ax.set_xticklabels else ax.get_yticks()
+                    (ax.set_xticks if setter == ax.set_xticklabels else ax.set_yticks)(ticks, [s.replace(old, new) for s in labs])
+            leg = ax.get_legend()
+            for t in (leg.get_texts() if leg else []):
+                t.set_text(t.get_text().replace(old, new))
+            for t in ax.texts + [ax.title, ax.xaxis.label, ax.yaxis.label]:
+                t.set_text(t.get_text().replace(old, new))
+        for leg in fig.legends:
+            for t in leg.get_texts():
+                t.set_text(t.get_text().replace(old, new))
+        for t in fig.texts:
+            t.set_text(t.get_text().replace(old, new))
     p.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(p, pad_inches=pad)
     plt.close(fig)

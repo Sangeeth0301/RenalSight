@@ -55,6 +55,9 @@ def state_diagram():
     for k in range(3):
         for (cx, cy) in ((34, 8), (66, 8)):
             ax.add_patch(FancyArrowPatch(pos[k], (cx, cy), arrowstyle="-|>", mutation_scale=9, lw=0.7, color="#94a3b8", ls="--", shrinkA=26, shrinkB=19, zorder=0))
+    import os
+    if os.environ.get("FORECAST_FIG_NOTITLE") == "all":       # paper version: the caption carries title and note
+        return save(fig, f"{OUTD}/h1_hmm_state_diagram.png")
     ax.text(50, 70, "Hidden progression regimes of SALT-FG (transition probabilities per quarter, for patient A)", ha="center", fontsize=11, fontweight="bold")
     ax.text(50, -1.5, "Regimes are not observed: they are inferred from the lab history. Kidney failure is reached through the eGFR path; death competes from every regime (dashed).",
             ha="center", fontsize=7.6, color=C["grey"])

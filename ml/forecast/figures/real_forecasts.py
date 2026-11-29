@@ -90,14 +90,14 @@ def draw(ax_top, ax_bot, p, i, tg, P, off, k):
     return sum(ins), len(ins), mae, ens, q, t0
 
 
-def main(ncols: int = 3, figsize=(16, 15.5), out: str = "real_forecasts_12.png", tiles: bool = True):
+def main(ncols: int = 3, figsize=(16, 15.5), out: str = "real_forecasts_12.png", tiles: bool = True, n: int = 12):
     """ncols=3 is the 4x3 sheet; ncols=4 (3 rows, figsize about 17x9.5) is the wide version for two-column papers."""
     style()
     P = rd.load_params()
     off_fn = lopo_offsets()
-    rows = pick(12)
+    rows = pick(n)
     fig = plt.figure(figsize=figsize)
-    outer = fig.add_gridspec(-(-12 // ncols), ncols, hspace=0.42, wspace=0.18)
+    outer = fig.add_gridspec(-(-n // ncols), ncols, hspace=0.42, wspace=0.18)
     stats, paths = [], []
     for k, (p, i, tg) in enumerate(rows, 1):
         sg = outer[(k - 1) // ncols, (k - 1) % ncols].subgridspec(2, 1, height_ratios=[3.2, 1], hspace=0.08)
@@ -118,7 +118,8 @@ def main(ncols: int = 3, figsize=(16, 15.5), out: str = "real_forecasts_12.png",
     fig.suptitle(f"Twelve real kidney trajectories (MIMIC-IV demo) forecast by SALT-FG (simulation-fitted, noise scales adapted on the other real patients): {inside} of {tot} later labs fall inside the calibrated 80% band "
                  f"({inside / tot:.0%}); bottom strips: hidden-regime posterior as each lab arrives", fontweight="bold", y=0.915, fontsize=10)
     paths.insert(0, save(fig, f"{OUTD}/{out}"))
-    pd.DataFrame([dict(patient=k, inside=s[0], labs=s[1], mae=round(s[2], 2)) for k, s in enumerate(stats, 1)]).to_csv(RES / "tables" / "real_forecasts_12.csv", index=False)
+    if n == 12:
+        pd.DataFrame([dict(patient=k, inside=s[0], labs=s[1], mae=round(s[2], 2)) for k, s in enumerate(stats, 1)]).to_csv(RES / "tables" / "real_forecasts_12.csv", index=False)
     return paths
 
 

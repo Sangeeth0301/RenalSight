@@ -28,15 +28,17 @@ def stage(e):
     return next((s, f) for lo, s, f in STAGE_IMG if e >= lo)
 
 
-def main():
+def main(ncols: int = 3, out: str = "real_forecasts/kidney_cards_12.png", figsize=(21, 17.5), title: bool = True):
+    """ncols=3 is the landscape sheet; ncols=2 (6 rows) is the full-page portrait version used in the journal paper."""
     style()
     M = {m["file"]: m for m in meta()}
     P = rd.load_params(); off_fn = lopo_offsets(); rows = pick(12)
-    fig = plt.figure(figsize=(21, 17.5))
-    outer = fig.add_gridspec(4, 3, hspace=0.36, wspace=0.12)
+    fig = plt.figure(figsize=figsize)
+    nrows = -(-len(rows) // ncols)
+    outer = fig.add_gridspec(nrows, ncols, hspace=0.36 if ncols == 3 else 0.42, wspace=0.12)
     tab = []
     for k, (p, i, tg) in enumerate(rows, 1):
-        sg = outer[(k - 1) // 3, (k - 1) % 3].subgridspec(2, 2, width_ratios=[2.1, 1], height_ratios=[3.2, 1], hspace=0.08, wspace=0.08)
+        sg = outer[(k - 1) // ncols, (k - 1) % ncols].subgridspec(2, 2, width_ratios=[2.1, 1], height_ratios=[3.2, 1], hspace=0.08, wspace=0.08)
         a1, a2, a3 = fig.add_subplot(sg[0, 0]), fig.add_subplot(sg[1, 0]), fig.add_subplot(sg[:, 1])
         a1.tick_params(labelbottom=False)
         ins, n, mae, ens, q, t0 = draw(a1, a2, p, i, tg, P, off_fn(p["id"]), k)
@@ -50,14 +52,16 @@ def main():
         a3.set_title(f"Stage now {s_now} (eGFR {now:.0f})\nforecast at 2 y: {s2} (median {med2:.0f})", fontsize=7.4, loc="left")
         a3.set_xlabel("\n".join(textwrap.wrap(M[f]["caption"], 26)) + f"\nP(eGFR<30 at 2 y) {p30:.0f}%\n" + credit(M[f]), fontsize=5.9, color=C["ink"])
         tab.append(dict(patient=k, stage_now=s_now, egfr_now=round(now, 1), stage_2y=s2, median_2y=round(med2, 1), p_below30_2y=round(p30, 1), inside=ins, labs=n))
-    fig.suptitle("Twelve real-patient kidney cards (MIMIC-IV demo): forecast with calibrated bands and regime strip, beside an open-licensed kidney image matched to the "
+    if title:
+        fig.suptitle("Twelve real-patient kidney cards (MIMIC-IV demo): forecast with calibrated bands and regime strip, beside an open-licensed kidney image matched to the "
                  "current CKD stage\n(images illustrate the stage only; they are not images of these patients; credits in figures/kidney/CREDITS.md)",
                  fontweight="bold", y=0.925, fontsize=11)
     import pandas as pd
     from .common import RES
     pd.DataFrame(tab).to_csv(RES / "tables" / "kidney_cards_12.csv", index=False)
-    return [save(fig, "real_forecasts/kidney_cards_12.png")]
+    return [save(fig, out)]
 
 
 if __name__ == "__main__":
     print(main())
+    print(main(ncols=2, out="real_forecasts/kidney_cards_12_portrait.png", figsize=(14, 16.8), title=False))

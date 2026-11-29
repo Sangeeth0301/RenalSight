@@ -1,0 +1,984 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{tikz}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{dblfloatfix}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage{enumitem}
+\usepackage{placeins}
+
+% float placement: allow more floats per page so figures stay near their text
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{2}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.75}
+\renewcommand{\dblfloatpagefraction}{0.75}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{assumption}{Assumption}
+\newtheorem{definition}{Definition}
+\DeclareRobustCommand{\full}{\tikz[baseline=-0.6ex]\fill (0,0) circle (0.75ex);}
+\DeclareRobustCommand{\none}{\tikz[baseline=-0.6ex]\draw (0,0) circle (0.75ex);}
+\DeclareRobustCommand{\half}{\tikz[baseline=-0.6ex]{\draw (0,0) circle (0.75ex); \fill (0,0) -- (90:0.75ex) arc (90:270:0.75ex) -- cycle;}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\proofstart}{\noindent\emph{Proof:}\ }
+
+% ---------------------------------------------------------------- headline numbers (single source of truth)
+\newcommand{\crpsFGtwo}{2.945}
+\newcommand{\crpsSALTtwo}{3.226}
+\newcommand{\crpsFGone}{2.903}
+\newcommand{\crpsSALTone}{3.330}
+\newcommand{\brierFG}{0.078}
+\newcommand{\brierKFRE}{0.116}
+\newcommand{\realFG}{7.54}
+\newcommand{\realLMM}{8.03}
+\newcommand{\realGBM}{8.19}
+\newcommand{\nReal}{18}
+\newcommand{\nCrit}{19}
+\newcommand{\nPass}{15}
+
+\begin{document}
+
+\title{SALT-FG: A Calibrated Switching State-Space Framework for Forecasting Kidney Function, Competing Outcomes and Care Scenarios in Chronic Kidney Disease}
+
+\author{Sangeeth~S,
+        Jaganath~R,
+        Niranjan~S,
+        and~Kowshik~P~L%
+\thanks{The authors are with the Amrita School of Artificial Intelligence, Amrita Vishwa Vidyapeetham, Coimbatore 641112, India (e-mail: cb.ai.u4aid24050@cb.students.amrita.edu; cb.ai.u4aid24021@cb.students.amrita.edu; cb.ai.u4aid24035@cb.students.amrita.edu; cb.ai.u4aid24036@cb.students.amrita.edu).}%
+\thanks{The authors received no financial support for the research, authorship, or publication of this article.}}
+
+\markboth{IEEE Journal of Biomedical and Health Informatics (submitted)}%
+{Sangeeth \MakeLowercase{\textit{et al.}}: SALT-FG: Calibrated Switching State-Space Forecasting in CKD}
+
+\maketitle
+
+\begin{abstract}
+Decisions in chronic kidney disease (CKD) depend on where kidney function is heading, how certain that view is, whether kidney failure or death is likelier, and what treatment would change. Current tools answer these questions separately. We propose SALT-FG, a switching local-linear-trend state-space model of estimated glomerular filtration rate (eGFR) with three hidden progression regimes whose transitions and mean slopes depend on risk factors, and an outlier component for acute spikes. A Rao-Blackwellised particle filter tracks each patient; ensemble rollouts let kidney failure compete with death; paired rollouts give what-if forecasts for four treatments; conformal layers calibrate the ranges; and a guard abstains on untrustworthy input. The same equations project CKD for a population. In a deliberately mis-specified benchmark with \nCrit{} criteria fixed in advance, SALT-FG lowered the continuous ranked probability score (CRPS, in eGFR units) from \crpsSALTtwo{} to \crpsFGtwo{} against its predecessor and the five-year kidney-failure Brier score from \brierKFRE{} to \brierFG{} against the kidney failure risk equation; \nPass{} criteria passed and 4 failed. On \nReal{} real MIMIC-IV patients it had the lowest CRPS of eight methods (\realFG{} against \realLMM{} for a linear mixed model). The population model reproduced held-out Indian incidence (217 against 151--232 per million). The evidence is mainly simulated and the real sample small; a large real cohort is the next test.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Chronic kidney disease, competing risks, conformal prediction, counterfactual forecasting, hidden Markov model, particle filter, probabilistic forecasting, state-space model.
+\end{IEEEkeywords}
+
+% ======================================================================================
+\section{Introduction}
+\IEEEPARstart{C}{hronic} kidney disease (CKD) affects about one adult in ten worldwide and the number of deaths it causes has risen markedly since 1990 \cite{gbd2020ckd,kovesdy2022}. Its weight falls hardest on low- and middle-income countries, where kidney failure often means either lifelong dialysis that families pay for themselves or death. In India the burden is large and poorly mapped: a survey of Delhi and Chennai found CKD in about one adult in twelve \cite{anand2015india}, and a population study in Bhopal counted 151 to 232 new cases of kidney failure per million people each year \cite{modi2006india}. Because the disease is silent until its late stages, the people who reach a nephrologist in time are those whose decline was noticed in a series of routine blood tests.
+
+That series is the raw material of every kidney decision. Serum creatinine is measured at each visit and converted to an estimated glomerular filtration rate (eGFR) with the race-free CKD-EPI 2021 equation \cite{inker2021ckdepi}. The KDIGO guideline grades kidney function from G1 (eGFR $\ge 90$) to G5 (eGFR $<15$), combines it with the albumin-to-creatinine ratio (ACR), and ties action to thresholds: specialist referral when eGFR falls below 30, and preparation for dialysis or transplantation as it approaches 15 \cite{kdigo2024}. A clinician therefore needs more than today's value. The questions that matter are about the future, and they come together:
+\begin{enumerate}[leftmargin=*,label=(\roman*)]
+\item \emph{Where} will kidney function be in one, two or five years, and when will it cross 45, 30 or 15?
+\item \emph{How certain} is that view, and is the range honest?
+\item \emph{Which comes first}: kidney failure, or death from another cause?
+\item \emph{What would change it}: tighter blood pressure, renin--angiotensin blockade, glucose control, or a sodium--glucose cotransporter-2 (SGLT2) inhibitor?
+\end{enumerate}
+
+The data that must answer these questions are awkward in four ways. First, results arrive at irregular intervals, sometimes monthly in hospital and then not at all for a year, and carry assay and biological noise of several units. Second, eGFR series contain acute spikes: an episode of acute kidney injury, dehydration or a contrast study can lower eGFR by 20--30 units for weeks before it recovers. A model that treats such a value as an ordinary observation reads it as a sudden collapse of the trend. Third, decline is rarely a straight line for life. People pass through stable stretches and phases of rapid loss, and the chance of entering a rapid phase rises with diabetes, high blood pressure and albuminuria. Fourth, many people with CKD, especially older people with heart disease, die before they ever need dialysis, and kidney-failure risk is calibrated better when that competing death is modelled \cite{walker2026kfre,walker2025frailty}.
+
+Treatment has also changed what a forecast is for. Renin--angiotensin blockade slows decline in diabetic kidney disease \cite{brenner2001renaal}, and three large trials showed that SGLT2 inhibitors reduce kidney failure across a wide range of patients \cite{heerspink2020dapa,perkovic2019credence,herrington2023empa}. A patient deciding whether to start, or keep taking, such a drug wants to see what it would mean for their own kidney function, not only a trial-average hazard ratio. Forecasts are thus increasingly asked to be counterfactual: the same person's future with and without an action.
+
+Finally, a forecast that is placed in front of patients has to be trustworthy in a precise sense. Calibration, the agreement between stated and observed probabilities, is the most common weakness of clinical prediction models \cite{vancalster2019calibration}, and current reporting guidance asks developers to show it explicitly \cite{collins2024tripodai}. A tool should also recognise inputs it cannot handle, such as a creatinine entered in the wrong unit or a history that ended two years ago, and refuse rather than produce a confident number.
+
+Existing methods meet parts of these demands but leave five gaps, which this paper addresses.
+\begin{itemize}[leftmargin=*]
+\item \textbf{History-blind risk.} The kidney failure risk equation (KFRE) \cite{tangri2011kfre,tangri2016kfre} gives a two- and five-year probability from a single visit. Two people with the same eGFR and opposite trends receive the same risk.
+\item \textbf{Single-pattern trajectories.} Mixed and joint models \cite{rizopoulos2011dyn,vandenbrand2019,liao2024joint} use the history but assume one smooth line of decline with Gaussian errors, so an acute spike bends the slope and a change of pace is averaged away.
+\item \textbf{Events without paths.} Multistate models \cite{liu2024bmj,begun2013markov} let death compete with kidney failure but forecast events, not the course of kidney function, and coarse stage chains forget how long a person has been in a stage.
+\item \textbf{Silent uncertainty.} Deep sequence and language models \cite{tomasev2019aki,makarov2025dtgpt,xiong2024gtrans} are flexible but data-hungry and do not state how often their ranges contain the truth; none of the reviewed kidney models abstains on untrustworthy input.
+\item \textbf{Separate patient and policy models.} Health-system projections \cite{hoerger2015cdc} use stage models with assumed decline rates that are not consistent with any individual forecast.
+\end{itemize}
+
+We present SALT-FG (\emph{Switching Anchored Local Trend with Factor Graph}), a probabilistic forecaster built to close these gaps with one interpretable model. It extends our earlier forecaster SALT, which blended a covariate prior on the slope with the patient's own trend through precision-weighted shrinkage \cite{efron1977stein}. SALT-FG has five parts, shown in Fig.~\ref{fig:arch}.
+\begin{enumerate}[leftmargin=*,label=(\arabic*)]
+\item \textbf{Switching state-space model.} Latent eGFR level and slope evolve on a quarterly grid. The slope reverts towards the mean of one of three hidden regimes (slow, middle, rapid decline) that form a hidden Markov chain; risk factors set the regime means through a directed covariate factor and tilt the transition probabilities towards faster regimes. A two-component observation model treats acute spikes as outliers.
+\item \textbf{Rao-Blackwellised particle filter.} Only the regime path is sampled; level and slope are integrated exactly with Kalman updates. The filter returns the person's current state, the probability of each regime and the marginal likelihood used for fitting.
+\item \textbf{Ensemble with competing outcomes and paired what-if.} Thousands of futures are rolled forward from the filtered state. Kidney failure (latent eGFR below 15) competes with a death hazard that rises as kidney function falls, and the same futures are re-run under each care action with identical random numbers, so the difference isolates the action.
+\item \textbf{Calibration and guard.} Conformalised quantile regression, computed per horizon and patient group, and adaptive conformal inference turn ensemble quantiles into bands with stated coverage. A guard layer checks every input and abstains with a reason when it should.
+\item \textbf{Population engine.} The same equations, vectorised over the NHANES population re-weighted to India and calibrated to registry incidence, project CKD stages, kidney failure and the effect of programmes from 2024 to 2044.
+\end{enumerate}
+
+Fig.~\ref{fig:intro} shows what this produces for one real patient from the MIMIC-IV database: the past results, a calibrated range for the next two years, the later results the model did not see, and the probability of each hidden regime as each result arrived. All eight later results fell inside the calibrated band.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig00_example_forecast.pdf}
+\caption{SALT-FG output for one real MIMIC-IV patient (woman, 64, diabetes). Black: past results; red rings: later results withheld from the model; shaded: 50\% and 80\% ranges, the widest calibrated on the other patients; strip below: probability of the slow (green), middle (yellow) and rapid (red) regime as each result arrived.}
+\label{fig:intro}
+\end{figure}
+
+We study four research questions. \textbf{RQ1:} Can a single interpretable probabilistic model forecast the eGFR path, hidden changes of pace and competing outcomes together? \textbf{RQ2:} Can it give ranges with a stated coverage guarantee and refuse untrustworthy input? \textbf{RQ3:} Is it more accurate than an established risk equation, a trajectory baseline and strong learning baselines, on simulated and on real patients? \textbf{RQ4:} Can the same equations project CKD for a population and reproduce data they were not fitted to? Table~\ref{tab:related} places SALT-FG next to the closest prior work along the dimensions named by the five gaps, and Section~\ref{sec:related} discusses it.
+
+\subsection{Contributions}
+This work makes seven contributions.
+\begin{enumerate}[leftmargin=*,label=C\arabic*.]
+\item \textbf{Switching state-space model of eGFR.} Three hidden progression regimes form a risk-dependent hidden Markov chain over a latent level and slope, with a directed covariate factor and a robust observation model. The model contains the random intercept and slope model as a special case (Proposition~\ref{prop:nest}).
+\item \textbf{Exact-where-possible inference.} A Rao-Blackwellised particle filter with a variance guarantee (Proposition~\ref{prop:rb}) that reproduces the exact Kalman filter when one regime is used.
+\item \textbf{Competing outcomes and paired what-if forecasts in one ensemble,} with cause-specific incidence (Proposition~\ref{prop:cr}) and variance-reduced treatment effects (Proposition~\ref{prop:crn}).
+\item \textbf{Stated reliability.} Group-conditional and adaptive conformal bands with coverage guarantees (Proposition~\ref{prop:cov}) and a guard that abstains with reasons.
+\item \textbf{A pre-registered, deliberately mis-specified evaluation} with 19 acceptance criteria fixed before the final run; the four failures are reported with the fifteen passes.
+\item \textbf{Real-patient comparison against strong baselines.} On MIMIC-IV patients every learning method is trained leave-one-patient-out; SALT-FG has the lowest error of eight methods in two cohorts and two random seeds.
+\item \textbf{One model for patient and health system.} The population engine reproduces held-out Indian incidence, while a classical Markov stage model fitted to the same data drifts by up to 32\%.
+\end{enumerate}
+
+In the simulated benchmark SALT-FG lowered the CRPS of the trajectory baseline by 0.28--0.41 with intervals that exclude zero, improved five-year kidney-failure discrimination over the KFRE (AUC 0.921 against 0.889), and restored 79--80\% coverage under four kinds of distribution shift. On 18 real patients it had a CRPS of \realFG{} against \realLMM{} for a linear mixed model and \realGBM{} for gradient-boosted quantiles.
+
+\subsection{Organization}
+The remainder of the paper is organised as follows. Section~\ref{sec:related} reviews related work and states the research gap. Section~\ref{sec:problem} formulates the problem, its estimands, assumptions and scoring. Section~\ref{sec:data} describes the data and the benchmark design. Section~\ref{sec:method} presents SALT-FG in full, including the hidden Markov regime model, inference, calibration, abstention and the population engine, with theoretical properties. Sections~\ref{sec:setup} and \ref{sec:results} give the experimental setup and the results, Section~\ref{sec:discussion} discusses them critically, and Section~\ref{sec:conclusion} concludes.
+
+% ======================================================================================
+\section{Related Work and Gap Analysis}\label{sec:related}
+
+\subsection{Static risk equations}
+The KFRE \cite{tangri2011kfre} combines age, sex, eGFR and albuminuria at one visit in a Cox model \cite{cox1972} and has been validated in 31 cohorts with more than 700\,000 people \cite{tangri2016kfre}. Its breadth of validation is unmatched. Its structure is also its limit: two people with the same eGFR but opposite trends receive the same risk, and its calibration in multimorbid people improves when the competing risk of death is modelled \cite{walker2026kfre,walker2025frailty}. Liu et al.\ \cite{liu2024bmj} predicted kidney failure and death together with a multistate model, but the output is still an event risk rather than the course of kidney function.
+
+\subsection{Slope, mixed and joint models}
+Mixed models describe each person's eGFR as a population line plus a random intercept and slope. The eGFR slope is an accepted surrogate endpoint in trials \cite{inker2019slope}, and biomarkers can modify it \cite{kammer2023}. Joint models link a longitudinal model to a hazard and update predictions as results arrive \cite{rizopoulos2011dyn,rizopoulos2012book}; Liao et al.\ \cite{liao2024joint} applied this to CKD, and van den Brand et al.\ \cite{vandenbrand2019} showed that the trajectory improves prediction over a single value. All assume one smooth pattern with Gaussian errors.
+
+\subsection{Multistate Markov and policy models}
+Begun et al.\ \cite{begun2013markov} modelled stages, dialysis, transplantation and death as a non-homogeneous continuous-time Markov chain. The CDC CKD Health Policy Model \cite{hoerger2015cdc} simulates the United States population through stages. Markov cohort and microsimulation models are the standard tools of health economics \cite{briggs1998markov,krijkamp2018micro}. Their state is a coarse stage, the chain forgets how long a person has been in a stage, and decline rates are assumed rather than learned from individual histories.
+
+\subsection{Deep sequence and foundation models}
+A recurrent network on continuous records predicts acute kidney injury up to 48 hours ahead \cite{tomasev2019aki}. DT-GPT fine-tunes a biomedical language model to forecast several laboratory values \cite{makarov2025dtgpt}, and G-Transformer predicts counterfactual outcomes under dynamic treatment regimes with g-computation \cite{xiong2024gtrans,robins1986gformula}. These models capture complex interactions but need large training sets, give no coverage guarantee, do not model competing death and do not abstain.
+
+\subsection{Uncertainty quantification and probabilistic forecasting}
+Conformal prediction gives distribution-free coverage under exchangeability \cite{vovk2005alrw,angelopoulos2023gentle}; conformalised quantile regression (CQR) adapts band width to the input \cite{romano2019cqr}, and adaptive conformal inference (ACI) keeps long-run coverage under drift \cite{gibbs2021aci}. Tassopoulou et al.\ \cite{tassopoulou2025conformal} built conformal bands for biomarker trajectories at irregular times. In weather prediction, ensembles scored by the continuous ranked probability score (CRPS) \cite{matheson1976crps,gneiting2007scoring,hersbach2000crps} are the standard \cite{price2025gencast}.
+
+\subsection{Comparative analysis and research gap}
+Table~\ref{tab:related} compares representative work on setting, forecasting mechanism and treatment of uncertainty, actions and safety, and states what each leaves open. Table~\ref{tab:matrix} scores the same approaches on ten capabilities. Five gaps follow.
+\begin{itemize}[leftmargin=*]
+\item \textbf{G1 (state).} Path models assume one smooth pattern or learn patterns without an interpretable state; models with states discard the continuous eGFR.
+\item \textbf{G2 (competition).} Competing death is handled by event models, not by trajectory models.
+\item \textbf{G3 (guarantee).} Distribution-free coverage exists as a separate layer and is not built into any kidney model we found.
+\item \textbf{G4 (abstention).} No reviewed kidney model declines to forecast on untrustworthy input.
+\item \textbf{G5 (scale).} Individual and population forecasts come from different models.
+\end{itemize}
+Every capability in Table~\ref{tab:matrix} exists somewhere in the literature, but no prior approach covers more than four of the ten fully; SALT-FG covers nine fully and the tenth, real-data validation, partly.
+
+\begin{table*}[!t]
+\caption{Comparative Analysis of Prior Work and the Gap Relative to SALT-FG}
+\label{tab:related}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}p{0.125\textwidth}p{0.14\textwidth}p{0.225\textwidth}p{0.215\textwidth}p{0.235\textwidth}@{}}
+\toprule
+\textbf{Work} & \textbf{Setting and data} & \textbf{Forecast mechanism} & \textbf{Uncertainty, action and safety treatment} & \textbf{Gap relative to SALT-FG} \\
+\midrule
+Tangri et al.\ \cite{tangri2011kfre,tangri2016kfre} & CKD G3--G5; 31 cohorts, $>$700k people & Cox model on age, sex, eGFR, albuminuria at one visit; 2- and 5-year risk & Point risk; validated discrimination and calibration; death treated as censoring & No trajectory or use of the history; no competing death; no what-if \\
+Liu et al.\ \cite{liu2024bmj} & Multinational CKD G3--G5 & Multistate competing-risk model for kidney failure and death & Calibrated risks of both outcomes; no actions & Event risks only; eGFR path not forecast; no coverage guarantee \\
+van den Brand et al.\ \cite{vandenbrand2019} & CKD cohort, repeated eGFR & Last value, slope, mixed and joint models compared & Discrimination of the event & Target is the event; no calibrated eGFR bands, regimes or actions \\
+Rizopoulos \cite{rizopoulos2011dyn}; Liao et al.\ \cite{liao2024joint} & Longitudinal and survival data; CKD & Linear mixed model linked to a hazard; dynamic prediction & Bayesian posterior intervals; no actions & One smooth pattern; Gaussian errors; no outlier model, abstention or distribution-free coverage \\
+Kammer et al.\ \cite{kammer2023}; Inker et al.\ \cite{inker2019slope} & CKD with diabetes; trial meta-analysis & Mixed models of eGFR slope; slope as surrogate & Treatment effect on mean slope (trials) & Population-average slopes; no individual probabilistic forecast \\
+Begun et al.\ \cite{begun2013markov} & 2097 patients, renal centres & Non-homogeneous multistate Markov chain over stages & Transition intensities with covariates & Stages, not eGFR; memoryless within a stage; no update from new results \\
+Hoerger et al.\ \cite{hoerger2015cdc} & US population (NHANES) & Stage microsimulation with assumed eGFR decrements & Scenario projections of prevalence & Population only; decline assumed; no individual forecast \\
+Toma\v{s}ev et al.\ \cite{tomasev2019aki} & US veterans' records & Recurrent network; acute injury within 48\,h & Risk score with thresholds & Acute, hours ahead; not chronic trajectories; no guarantee \\
+DT-GPT \cite{makarov2025dtgpt} & Cancer, intensive care, Alzheimer's & Fine-tuned language model on text-encoded histories & Sampled trajectories; no formal calibration & Large data and GPUs; no competing risks, guarantee or abstention \\
+G-Transformer \cite{xiong2024gtrans} & Simulated and intensive-care data & Transformer with g-computation & Counterfactual trajectories by sampling & No calibrated bands, outcome competition or input guard \\
+Tassopoulou et al.\ \cite{tassopoulou2025conformal} & Alzheimer's imaging, irregular visits & Any predictor plus time-varying conformal bands & Nominal coverage; group-conditional bands & Calibration layer only; no state model, events or actions \\
+GenCast \cite{price2025gencast} & Global weather & Diffusion-model ensembles & Ensemble skill by CRPS & Not clinical; establishes ensembles with CRPS, which we adopt \\
+\midrule
+\textbf{SALT-FG (ours)} & Simulated benchmark; 18 real MIMIC-IV patients; NHANES re-weighted to India & Switching local-linear-trend state space, 3 hidden regimes, covariate factor, outlier mixture; Rao-Blackwellised particle filter; ensemble with kidney failure competing with death & CQR, group-conditional and adaptive conformal bands; guard that abstains with reasons; paired what-if with common random numbers; population programmes from the same equations & Real evidence small; 4 of 19 pre-set criteria failed; action effects assumed from trials; one biomarker modelled dynamically \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!t]
+\caption{Capability Matrix of Prior Approaches and SALT-FG}
+\label{tab:matrix}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}l*{10}{c}@{}}
+\toprule
+\textbf{Approach} & \shortstack{Uses\\history} & \shortstack{Probabilistic\\eGFR path} & \shortstack{Hidden\\regimes} & \shortstack{Robust to\\outliers} & \shortstack{Death\\competes} & \shortstack{What-if\\actions} & \shortstack{Coverage\\guarantee} & \shortstack{Abstains\\on bad input} & \shortstack{Population\\projection} & \shortstack{Real-data\\check} \\
+\midrule
+KFRE \cite{tangri2011kfre,tangri2016kfre} & \none & \none & \none & \none & \half & \none & \none & \none & \none & \full \\
+Liu et al.\ \cite{liu2024bmj} & \none & \none & \none & \none & \full & \none & \none & \none & \none & \full \\
+Joint models \cite{rizopoulos2011dyn,liao2024joint} & \full & \full & \none & \none & \half & \none & \none & \none & \none & \full \\
+Mixed-model slopes \cite{kammer2023,inker2019slope} & \full & \half & \none & \none & \none & \half & \none & \none & \none & \full \\
+Multistate Markov \cite{begun2013markov} & \half & \none & \half & \none & \full & \none & \none & \none & \half & \full \\
+CDC policy model \cite{hoerger2015cdc} & \none & \none & \none & \none & \full & \half & \none & \none & \full & \full \\
+Deep records model \cite{tomasev2019aki} & \full & \none & \none & \half & \none & \none & \none & \none & \none & \full \\
+DT-GPT \cite{makarov2025dtgpt} & \full & \full & \none & \half & \none & \none & \none & \none & \none & \full \\
+G-Transformer \cite{xiong2024gtrans} & \full & \full & \none & \none & \none & \full & \none & \none & \none & \half \\
+Conformal bands \cite{tassopoulou2025conformal} & \full & \full & \none & \none & \none & \none & \full & \none & \none & \full \\
+\midrule
+\textbf{SALT-FG (ours)} & \full & \full & \full & \full & \full & \full & \full & \full & \full & \half \\
+\bottomrule
+\end{tabular}
+\\[3pt]\footnotesize{\full{} fully addressed \quad \half{} partly addressed \quad \none{} not addressed}
+\end{table*}
+
+\subsection{Critical assessment}
+Two observations shaped our design. First, the strongest clinical tools are event models validated at very large scale; a trajectory model cannot match that evidence without comparable data, so our contribution is a richer kind of output rather than a better single risk. Second, the most expressive models trade interpretability and guarantees for flexibility. In a disease where one acute injury can move eGFR by 30 units for weeks, an interpretable state with an explicit outlier component and a refusal rule may be worth more than additional capacity. Whether that judgement holds in a large real cohort remains to be tested.
+
+% ======================================================================================
+\section{Problem Formulation}\label{sec:problem}
+
+\subsection{Data model}
+For person $i$ we observe baseline covariates $x_i=(\text{age},\text{sex},\text{diabetes},\text{SBP},\text{HbA1c},\text{ACR})$ and a sequence of eGFR results $\mathcal{H}_i=\{(t_{ij},y_{ij})\}_{j=1}^{n_i}$ at irregular times. Time is measured in years from the first result and discretised to a quarterly grid with step $\Delta=0.25$; a grid cell with no result is missing, not zero. A care action $a$ is a subset of $\mathcal{A}=\{\text{BP},\text{glucose},\text{RAS},\text{SGLT2}\}$. Two absorbing events can end follow-up: kidney failure, defined as the first time latent eGFR falls below 15 mL/min/1.73\,m$^2$, and death. Table~\ref{tab:notation} lists the notation.
+
+\begin{table}[!htbp]
+\caption{Notation}
+\label{tab:notation}
+\centering
+\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$\Delta=0.25$ y & step of the quarterly grid \\
+$L_t,\ b_t$ & latent eGFR level and slope (per year) \\
+$z_t=(L_t,b_t)^\top$ & continuous latent state \\
+$S_t\in\{1,2,3\}$ & hidden regime: slow, middle, rapid decline \\
+$x,\ a$ & covariates and care actions \\
+$m_k(x,a)$ & mean slope of regime $k$ \\
+$T(x,a)$ & regime transition matrix (per quarter) \\
+$\rho=e^{-\Delta/\tau}$ & slope mean-reversion factor \\
+$R,\ \pi,\ R_{\mathrm{out}}$ & visit noise, outlier probability, outlier variance \\
+$T_{\mathrm{KF}},\ T_D$ & times of kidney failure and of death \\
+$N,\ M$ & particles, ensemble members \\
+$\alpha$ & miscoverage level ($\alpha=0.2$ for 80\% bands) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Estimands}
+Given the history up to a forecast origin $t_0$ and a horizon $h\le 5$ years, the forecaster must return five quantities.
+\begin{definition}[Predictive distribution]
+$F_h(y)=P(Y_{t_0+h}\le y\mid \mathcal{H}_{\le t_0},x)$, the distribution of the eGFR result at $t_0+h$, including measurement noise.
+\end{definition}
+\begin{definition}[Milestone times]
+For thresholds $c\in\{45,30,15\}$, the first-passage time $\tau_c=\inf\{t>t_0: L_t<c\}$ and its distribution $P(\tau_c-t_0\le h\mid\cdot)$.
+\end{definition}
+\begin{definition}[Cause-specific incidence]
+$F_{\mathrm{KF}}(h)=P(T_{\mathrm{KF}}\le t_0+h,\ T_{\mathrm{KF}}\le T_D\mid\cdot)$ and $F_{D}(h)=P(T_D\le t_0+h,\ T_D<T_{\mathrm{KF}}\mid\cdot)$, so that kidney failure and death compete.
+\end{definition}
+\begin{definition}[Treatment effect]
+$\Delta_a(h)=\E[L_{t_0+h}\mid do(a)]-\E[L_{t_0+h}\mid do(\varnothing)]$ and the corresponding change in $F_{\mathrm{KF}}(h)$.
+\end{definition}
+\begin{definition}[Selective forecast]
+A decision $d\in\{\text{forecast},\text{abstain}\}$ with a stated reason, such that forecasts are issued only on inputs inside the model's domain.
+\end{definition}
+
+\subsection{Assumptions}
+\begin{assumption}[Missing at random]\label{as:mar}
+Given the history and covariates, whether a result is measured does not depend on its unobserved value.
+\end{assumption}
+\begin{assumption}[Markov regimes]\label{as:markov}
+The pace of decline is governed by a finite hidden state that evolves as a first-order Markov chain given covariates and actions.
+\end{assumption}
+\begin{assumption}[Causal edges]\label{as:causal}
+Actions change kidney decline only through the stated risk factors and, for SGLT2 inhibitors, a multiplicative reduction of excess decline, with effect sizes taken from trials; there is no unmeasured confounding of the simulated contrast.
+\end{assumption}
+\begin{assumption}[Exchangeability]\label{as:exch}
+Calibration and test patients are exchangeable within each calibration group; Section~\ref{sec:method} relaxes this with adaptive conformal inference.
+\end{assumption}
+Assumptions~\ref{as:mar} and \ref{as:causal} are the strongest; informative visit timing is built into the benchmark world precisely to test the effect of violating Assumption~\ref{as:mar}.
+
+\subsection{Evaluation objective}
+Forecasts are scored with the CRPS,
+\begin{equation}
+\mathrm{CRPS}(F,y)=\E_F|X-y|-\tfrac12\E_F|X-X'|,
+\end{equation}
+estimated from the ensemble \cite{gneiting2007scoring}. Despite its name, CRPS is not a probability: it is measured in eGFR units (mL/min/1.73\,m$^2$), reduces to the absolute error for a single-valued forecast, and lower is better. We also report the empirical coverage and width of 80\% bands and the interval score; and, for kidney failure within five years, the Brier score \cite{brier1950}, the area under the ROC curve (AUC) \cite{harrell1982} and the calibration slope \cite{vancalster2019calibration}. A method is preferred if it lowers CRPS while keeping coverage within 77--83\% after calibration. All differences are reported with patient-level bootstrap 95\% intervals.
+
+% ======================================================================================
+\section{Data and Benchmark Design}\label{sec:data}
+
+\subsection{Data sources}
+Table~\ref{tab:data} summarises the data. NHANES 2005--2014 with public-use linked mortality \cite{nhanes} provides covariate distributions and the death model. The MIMIC-IV Clinical Database Demo \cite{johnson2023mimiciv,goldberger2000physionet} provides real longitudinal creatinine, converted to eGFR with the race-free CKD-EPI 2021 equation \cite{inker2021ckdepi}. Registry incidence from the United States Renal Data System \cite{usrds2023} and the Indian population study \cite{modi2006india} serve as calibration and hold-out targets for the population model.
+
+\begin{table}[!htbp]
+\caption{Data Used in This Study}
+\label{tab:data}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.31\columnwidth}p{0.29\columnwidth}p{0.30\columnwidth}@{}}
+\toprule
+Data set & Used for & Size \\
+\midrule
+NHANES 2005--2014 & covariates, death model, population & 25\,302 adults; 3\,292 linked deaths \\
+Benchmark cohorts (simulated) & train / calibration / test / shift & 150 / 600 / 1000 / 4$\times$400 \\
+MIMIC-IV Demo 2.2 & real creatinine trajectories & 100 patients; 3\,003 values; 19 eligible, 18 with forecast origins \\
+USRDS 2019--2021 & population calibration & 363--386 per million \\
+Bhopal study & held-out validation & 151--232 per million \\
+Wikimedia Commons & kidney images (illustration) & 10 images \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{A deliberately mis-specified benchmark world}
+Grading a model on data from its own family flatters it. Our simulator differs from SALT-FG in five ways: (i) measurement noise is Student-$t$ with five degrees of freedom, with irregular gaps and informative missing results; (ii) decline accelerates non-linearly below eGFR 30; (iii) each patient has a frailty effect on the slope that the model lacks; (iv) three phenotypes exist but with different dwell times and covariate-dependent entry; and (v) death follows a Gompertz hazard. Each simulated patient is generated with and without treatment under shared noise, so the true individual treatment effect is known. Covariates are drawn from NHANES.
+
+\subsection{Real cohort}
+From the 100 demonstration patients we kept those with at least four creatinine values after binning to 30 days, follow-up of at least nine months and median eGFR between 10 and 95. Nineteen patients qualified and 18 had at least one forecast origin with three or more prior values and a later result within two years, giving 1\,733 forecast--target pairs. A CKD-range subset (median eGFR 10--65) has 8 patients and 644 pairs. Blood pressure and usually albuminuria are missing in the demonstration data and were set to stated defaults (130 mmHg, 15 mg/g).
+
+\subsection{Real kidney images}
+To connect eGFR numbers with the disease itself, the patient-facing output pairs each forecast with one of ten open-licensed images of CKD (Fig.~\ref{fig:kidneyimg}): ultrasound of glomerulonephritis, chronic pyelonephritis and end-stage disease; ultrasound and CT of polycystic kidney disease; and histology of nephrosclerosis, hypertensive glomerular lesions, interstitial fibrosis and diabetic glomerulosclerosis. No image enters the model.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig19_real_kidney_images.pdf}
+\caption{Real chronic kidney disease on ultrasound, CT and histology, used to illustrate CKD stage in the patient-facing output. Credits (Wikimedia Commons): K.~L.~Hansen, M.~B.~Nielsen and C.~Ewertsen (CC BY 4.0); S.~Fruitsmaak (CC BY-SA 3.0); M.~H\"aggstr\"om (CC0); R.~Sharma \emph{et al.} (CC BY 4.0); KGH (CC BY-SA 3.0). Images were resized only.}
+\label{fig:kidneyimg}
+\end{figure*}
+
+% ======================================================================================
+\section{Proposed Methodology}\label{sec:method}
+
+\subsection{Overview}
+Fig.~\ref{fig:arch} shows the pipeline. A laboratory history, covariates and candidate actions enter the system. Preprocessing maps results to the quarterly grid, checks quality and runs the guard. State estimation builds the covariate factor and the regime chain and runs the particle filter, which returns a filtered belief over level, slope and regime. The forecast stage resamples ensemble members from that belief and rolls them forward with competing outcomes and paired what-if runs. The calibration stage converts ensemble quantiles into conformal bands, combines models in a stack and monitors drift. The outputs are calibrated bands, milestone ranges, outcome shares and what-if effects. A training-only branch fits the likelihood, tunes on CRPS, splits calibration data and learns stack weights. Fig.~\ref{fig:layers} details each layer.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig01_architecture.pdf}
+\caption{Architecture of SALT-FG. Dotted groups are stages; bold boxes are trust-critical components (guard, particle filter, ensemble rollout, conformal bands). The training-only branch (bottom) is used when fitting, not at forecast time.}
+\label{fig:arch}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig02_model_layers.pdf}
+\caption{Model layers. Left to right: state estimation (grid map, covariate factor, regime chain, particle filter with per-quarter Kalman predict and outlier update), forecast rollout (regime, state, death hazard and failure check per quarter), calibration (quantile band, conformal offset, adaptive update, stack) and the output head. Right: internals of the Kalman, outlier, training-only and guard blocks. Italic labels give array shapes ($N$ particles, $M$ members, $H$ steps).}
+\label{fig:layers}
+\end{figure*}
+
+\subsection{Switching local-linear-trend dynamics}
+On the quarterly grid the latent level and slope evolve as
+\begin{align}
+L_{t+1} &= L_t + \Delta\, b_t + \delta_a + w^L_t, \label{eq:level}\\
+b_{t+1} &= \rho\, b_t + (1-\rho)\, m_{S_{t+1}}(x,a) + w^b_t, \label{eq:slope}
+\end{align}
+with $w^L_t \sim \mathcal{N}(0, q_L\Delta)$, $w^b_t \sim \mathcal{N}(0, q_{b,S_{t+1}}\Delta)$ and $\delta_a$ the immediate per-step effect of the chosen actions ($\delta_\varnothing=0$). In matrix form $z_{t+1}=Az_t+c_{S_{t+1}}+w_t$ with
+\begin{equation}
+A=\begin{bmatrix}1&\Delta\\0&\rho\end{bmatrix},\quad c_k=\begin{bmatrix}\delta_a\\(1-\rho)m_k\end{bmatrix},\quad Q_k=\begin{bmatrix}q_L\Delta&0\\0&q_{b,k}\Delta\end{bmatrix}.
+\end{equation}
+The slope reverts towards the mean of the current regime with time constant $\tau$, so a temporary dip does not become a permanent trend, while a regime change shifts the target the slope reverts to. The level noise $q_L$ captures short-term fluctuation that is not measurement error, and the regime-specific slope noise $q_{b,k}$ allows rapid regimes to be less predictable than slow ones.
+
+\subsection{Directed covariate factor}
+The regime means come from a directed (Bayesian-network) factor that maps risk factors to the expected excess decline,
+\begin{equation}
+m_k(x,a) = \beta_0 + s\, \kappa(a)\, \min\{\mu_0(x_{do(a)})-\beta_0,\,0\} + g_k, \label{eq:prior}
+\end{equation}
+where $\mu_0(x)$ is the covariate prior slope from SALT (age, diabetes, SBP, HbA1c and ACR), $\beta_0$ is the decline of healthy ageing, $s$ a learned scale, $g_1>g_2>g_3$ the regime offsets, and $\kappa(a)=0.70$ under an SGLT2 inhibitor and 1 otherwise \cite{heerspink2020dapa,perkovic2019credence,herrington2023empa}. The map $x\mapsto x_{do(a)}$ encodes the causal edges from actions to risk factors \cite{pearl2009causality}: SBP to 125 mmHg, HbA1c to 7\% in diabetes, and ACR reduced by 35\% under renin--angiotensin blockade when ACR $\ge 30$ mg/g \cite{brenner2001renaal}. Risk factors among themselves are linked by undirected Markov ties that only matter for imputing missing covariates and are never used for interventions.
+
+\subsection{Hidden Markov regime model}\label{sec:hmm}
+The pace of decline is governed by a hidden regime $S_t\in\{1,2,3\}$ (slow, middle, rapid) that follows a first-order Markov chain \cite{hamilton1989,kim1994switching}. Together with the linear-Gaussian dynamics above, this makes SALT-FG a switching linear dynamical system in which the regime is the hidden Markov state and the continuous dynamics play the role of the emission process.
+
+\emph{Initial distribution.} The regime at the first result is drawn from $p_0(k\mid x)\propto \pi^{0}_k \exp\{\gamma_k r(x)\}$, where $\pi^0$ is a base distribution and $r(x)=\max\{\beta_0-\mu_0(x),0\}$ is the excess decline predicted by the covariates, so high-risk people start more often in faster regimes.
+
+\emph{Transition matrix.} Each quarter a person stays in the current regime with probability $p$ (the persistence) and otherwise moves according to a fixed routing matrix $W$,
+\begin{equation}
+\Pi^0 = p\,I + (1-p)\,W,\quad W=\begin{bmatrix}0&0.7&0.3\\1-u&0&u\\0.3&0.7&0\end{bmatrix},
+\end{equation}
+where $u$ is the share of moves from the middle regime that go towards faster decline. Risk then tilts the destinations:
+\begin{equation}
+T_{jk}(x,a)=\frac{\Pi^0_{jk}\,\exp\{\gamma_k\, r(x_{do(a)})\}}{\sum_{l}\Pi^0_{jl}\,\exp\{\gamma_l\, r(x_{do(a)})\}}. \label{eq:trans}
+\end{equation}
+With $\gamma_3>0>\gamma_1$, a higher risk score raises the chance of entering the rapid regime and lowers the chance of returning to the slow one. Because actions change $x_{do(a)}$, treatment also changes the chain, not only the mean slope.
+
+\emph{Interpretation.} For a regime with self-transition probability $T_{kk}$ the expected dwell time is $\Delta/(1-T_{kk})$, and the long-run regime mix is the stationary distribution $\bar\pi$ solving $\bar\pi^\top T=\bar\pi^\top$. Fig.~\ref{fig:hmm} shows the fitted chain for one patient, Fig.~\ref{fig:transrisk} how the one-year transition matrix changes with risk, Fig.~\ref{fig:regmean} what each regime means for the slope, and Fig.~\ref{fig:dwell} the stationary mix and dwell times.
+
+\emph{Inference of the regime.} The posterior $P(S_t=k\mid y_{1:t})$ is the forward-algorithm quantity of a hidden Markov model. Because the emission here is a linear dynamical system rather than a fixed distribution, the forward recursion has no closed form; the particle filter of Section~\ref{sec:rbpf} approximates it by the weight of particles in each regime.
+
+\emph{Identifiability and choice of $K$.} Regimes are labelled by ordering the offsets $g_1>g_2>g_3$, which removes label switching. Three regimes match the clinical description of stable, typical and rapid progressors; the ablation (Section~\ref{sec:results}) shows that a single regime gives similar average error but worse calibration of kidney-failure risk.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig04_hmm_states.pdf}
+\caption{Fitted hidden regime chain for one patient: quarterly transition probabilities between slow, middle and rapid decline, with kidney failure and death as absorbing outcomes reached through the eGFR path.}
+\label{fig:hmm}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig05b_transition_by_risk.pdf}
+\caption{One-year regime transition matrices for low-, medium- and high-risk patients. Higher risk moves probability towards the rapid regime and makes it nearly absorbing.}
+\label{fig:transrisk}
+\end{figure*}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig05_regime_meaning.pdf}
+\caption{Meaning of the regimes: slope distribution in each regime (left) and projected eGFR from 45 under each regime (right).}
+\label{fig:regmean}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig05c_stationary_dwell.pdf}
+\caption{Long-run (stationary) regime mix by risk level (left) and expected time spent in each regime (right).}
+\label{fig:dwell}
+\end{figure}
+
+\subsection{Robust observation model}
+Each eGFR result follows a two-component mixture,
+\begin{equation}
+y_t \mid L_t \sim (1-\pi)\,\mathcal{N}(L_t, R) + \pi\,\mathcal{N}(L_t, R_{\mathrm{out}}), \label{eq:obs}
+\end{equation}
+with $R_{\mathrm{out}}\gg R$. Given the Kalman prediction $\hat L$ with variance $P_L$, the posterior probability that a result is an outlier is
+\begin{equation}
+\omega_t=\frac{\pi\,\mathcal{N}(y_t;\hat L,P_L+R_{\mathrm{out}})}{(1-\pi)\,\mathcal{N}(y_t;\hat L,P_L+R)+\pi\,\mathcal{N}(y_t;\hat L,P_L+R_{\mathrm{out}})}.
+\end{equation}
+A result far from the prediction receives a large $\omega_t$ and is down-weighted in the update, so one acute-injury value cannot rewrite the trend.
+
+\subsection{Rao-Blackwellised particle filter}\label{sec:rbpf}
+Conditional on a regime path and outlier indicators the model is linear and Gaussian, so the continuous state is integrated with the Kalman filter \cite{kalman1960} and only the discrete variables are sampled \cite{gordon1993pf,doucet2000rbpf}. For particle $j$ in regime $k$ with mean $\mu$ and covariance $P$, a step is
+\begin{align}
+\mu^- &= A\mu+c_k, \qquad P^- = AP A^\top+Q_k,\\
+s_c &= HP^-H^\top+R_c,\qquad K_c=P^-H^\top/s_c,\\
+\mu &= \mu^-+K_c\,(y-H\mu^-),\qquad P=(I-K_cH)P^-,
+\end{align}
+with $H=(1,0)$ and $c\in\{\text{in},\text{out}\}$ the sampled component. The weight is multiplied by the mixture predictive density, and particles are resampled systematically when the effective sample size falls below $N/2$. The product of normalising constants estimates the marginal likelihood $p(y_{1:n}\mid x,\theta)$ used for learning. Algorithm~\ref{alg:rbpf} summarises filtering and forecasting. The cost is $O(Nn)$ for filtering and $O(MH)$ for the forecast, a few seconds on a laptop for $N=600$, $M=3000$ and a five-year horizon.
+
+\begin{algorithm}[!htbp]
+\caption{Rao-Blackwellised filter and ensemble forecast}
+\label{alg:rbpf}
+\begin{algorithmic}[1]
+\Require history $(t_i,y_i)_{i\le n}$, covariates $x$, parameters $\theta$, particles $N$, members $M$
+\State $S^{(j)}_0\sim p_0(\cdot\mid x)$; $\mu^{(j)}\gets(\bar y,\mu_0(x))$; $P^{(j)}\gets P_0$; $w^{(j)}\gets 1/N$
+\For{each quarter $t$ up to the origin}
+  \State sample $S^{(j)}_{t}\sim T_{S^{(j)}_{t-1},\cdot}(x)$
+  \State $\mu^{(j)}\gets A\mu^{(j)}+c_{S^{(j)}_t}$; $P^{(j)}\gets AP^{(j)}A^\top+Q_{S^{(j)}_t}$
+  \If{a result $y_t$ is observed}
+    \State $\ell_c\gets\mathcal{N}(y_t; H\mu^{(j)}, HP^{(j)}H^\top+R_c)$, $c\in\{\mathrm{in},\mathrm{out}\}$
+    \State $w^{(j)}\gets w^{(j)}\big[(1-\pi)\ell_{\mathrm{in}}+\pi\ell_{\mathrm{out}}\big]$
+    \State sample $c$ with probability $\propto$ its term; Kalman update with $R_c$
+  \EndIf
+  \State normalise $w$; resample if ESS $<N/2$
+\EndFor
+\State draw $M$ members from the particles; roll \eqref{eq:level}, \eqref{eq:slope}, \eqref{eq:trans} forward
+\State add observation noise; record $T_{\mathrm{KF}}$; draw $T_D$ from the hazard
+\State \Return ensemble $\{L^{(m)},Y^{(m)},S^{(m)},T^{(m)}_{\mathrm{KF}},T^{(m)}_D\}_{m\le M}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Ensemble forecast and competing outcomes}
+Each member continues the regime chain and the dynamics to the horizon and adds observation noise to give a predictive result $Y^{(m)}_{t_0+h}$; quantiles of $\{Y^{(m)}\}$ give the bands and their empirical distribution gives $\hat F_h$. Kidney failure for a member is the first quarter with $L<15$. Death arrives with hazard
+\begin{multline}
+\lambda_D(t)=\lambda_0\, e^{\beta_a(\mathrm{age}_t-60)}\big(1+\eta_{45}\mathbf{1}[L_t<45]\\
++\eta_{30}\mathbf{1}[L_t<30]+\eta_{15}\mathbf{1}[L_t<15]\big),
+\end{multline}
+so death becomes likelier as kidney function falls. Whichever event comes first decides the member's outcome, and
+\begin{equation}
+\hat F_{\mathrm{KF}}(h)=\frac1M\sum_{m=1}^{M} \mathbf{1}\big[T^{(m)}_{\mathrm{KF}}\le h,\ T^{(m)}_{\mathrm{KF}}\le T^{(m)}_D\big].
+\end{equation}
+The same ensemble yields milestone ranges for eGFR 45, 30 and 15 and four outcome shares: still above 15, kidney failure alive, death before kidney failure, and death after it.
+
+\subsection{Paired what-if forecasts}
+For an action set $a$ the rollout is repeated from the same filtered state with $x_{do(a)}$, $\kappa(a)$ and $\delta_a$, reusing every random number of the untreated run. The effect estimate is the mean of member-wise differences, $\hat\Delta_a(h)=M^{-1}\sum_m (L^{(m)}_a-L^{(m)}_{\varnothing})$, with Monte Carlo standard error from the differences. Under Assumption~\ref{as:causal} this is a model-based g-computation \cite{robins1986gformula}; the model does not learn treatment effects from observational data.
+
+\subsection{Calibration layer}
+For horizon bin $h$ and group $g$ (diabetes, history length), let $\ell,u$ be the ensemble 10th and 90th percentiles. On a calibration set the CQR score is $s_i=\max(\ell_i-y_i,\,y_i-u_i)$ and $\hat q_{h,g}$ is its $\lceil(n+1)(1-\alpha)\rceil$-th smallest value; the calibrated band is $[\ell-\hat q_{h,g},\,u+\hat q_{h,g}]$ \cite{romano2019cqr}. For streams that drift, ACI updates the working level as $\alpha_{t+1}=\alpha_t+\gamma(\alpha-\mathrm{err}_t)$ \cite{gibbs2021aci}. A linear pool of SALT-FG with one and three regimes and SALT, with weights chosen on the calibration set by CRPS, forms the stacked forecast. Fig.~\ref{fig:trust} shows the trust layers.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/fig03_trust_layers.pdf}
+\caption{Trust layers: guard checks, conformal calibration, model stack and monitoring. A forecast is issued only if every guard check passes; otherwise the system abstains and states the reason.}
+\label{fig:trust}
+\end{figure*}
+
+\subsection{Guard layer}
+Before filtering, the guard rejects inputs with fewer than two results, eGFR outside 1--200 (usually a unit error), a last result older than 18 months, covariates out of range, eGFR already below 15 (a matter for a clinician, not a forecast), or covariates far from the training population by Mahalanobis distance at the 99th training percentile. After filtering it rejects runs whose effective sample size falls below 5\% of $N$. Every abstention carries its reason.
+
+\subsection{Learning}
+The parameters $\theta=(q_L,q_{b,1:3},R,\pi,g_{1:3},p,u,\gamma,s,\tau)$ are fitted in two stages on simulated training patients. First,
+\begin{equation}
+\hat\theta=\arg\max_{\theta}\ \sum_i \log \hat p(y_{i,1:n_i}\mid x_i,\theta)\quad\text{s.t. } g_1>g_2>g_3,
+\end{equation}
+using the particle estimate of the marginal likelihood and derivative-free optimisation. Second, the noise scales are refined to minimise multi-step CRPS on held-out training origins. Table~\ref{tab:params} lists the fitted values. For real data, three noise scales (visit noise $R$, level noise $q_L$ and outlier probability $\pi$) are chosen from a grid by the marginal likelihood of the \emph{other} patients only (leave-one-patient-out, LOPO); every other parameter keeps its simulation-fitted value.
+
+\begin{table}[!htbp]
+\caption{Fitted SALT-FG Parameters (Two-Year History, Simulated Training Data)}
+\label{tab:params}
+\centering
+\footnotesize
+\begin{tabular}{@{}lr@{}}
+\toprule
+Parameter & Value \\
+\midrule
+Level process variance $q_L$ (per year) & 0.979 \\
+Slope process variance $q_{b,k}$ & 0.097, 0.183, 0.389 \\
+Regime offsets $g_k$ & 0.15, $-0.88$, $-1.78$ \\
+Visit noise variance $R$ & 4.86 \\
+Outlier probability $\pi$ & 0.072 \\
+Regime persistence per quarter $p$ & 0.935 \\
+Covariate prior scale $s$ & 1.05 \\
+Slope mean-reversion time $\tau$ (years) & 2.69 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Population model and the classical Markov comparison}\label{sec:pop}
+The population engine applies \eqref{eq:level}, \eqref{eq:slope} and \eqref{eq:trans} to all NHANES adults at once, re-weighted by post-stratification to India's 2024 adult population by age and sex. Covariates are refreshed yearly as people age; deaths follow a Poisson hazard fitted on NHANES linked mortality (C-index 0.855 on a held-out half). High-risk people are over-sampled with probability $q_i$ and carry weight $w_i/(q_i n)$, so population totals remain unbiased. Four population scales (slope shift, regime spread, process noise and excess-risk scale) are calibrated to United States kidney-failure incidence and the NHANES age gradient of eGFR $<60$; Indian incidence is held out.
+
+For comparison we fit the standard tool of health economics, a discrete-time Markov cohort model \cite{briggs1998markov}. Its state is the CKD stage $s\in\{\text{G1--2},\text{G3a},\text{G3b},\text{G4},\text{KF},\text{dead}\}$, the population distribution evolves as $\mathbf{d}_{y+1}^\top=\mathbf{d}_y^\top \mathbf{M}$, and $\mathbf{M}$ is estimated from stage-to-stage transition counts in the first five years of the microsimulation. Because $\mathbf{M}$ is fixed, the cohort model forgets how long people have spent in a stage and ignores ageing and the regime mix; Section~\ref{sec:results} measures how far it drifts.
+
+\subsection{Theoretical properties}
+\begin{proposition}[Nesting]\label{prop:nest}
+With $K=1$, $\pi=0$, $\rho\to 1$ and $q_L,q_b\to 0$, SALT-FG reduces to a Gaussian random intercept and slope model for the individual, the longitudinal part of mixed and joint models \cite{rizopoulos2011dyn}.
+\end{proposition}
+\proofstart With one regime and no outliers, \eqref{eq:obs} is Gaussian. With $\rho\to 1$ and $q_b\to 0$, \eqref{eq:slope} gives $b_t=b_0$; with $q_L\to 0$, \eqref{eq:level} gives $L_t=L_0+t\Delta b_0$. The Gaussian prior on $(L_0,b_0)$ then acts as the random effects. Hence, on the fitting data, the maximised marginal likelihood of SALT-FG is at least that of the nested model; accuracy must still be judged on held-out data.
+
+\begin{proposition}[Rao-Blackwellisation]\label{prop:rb}
+For any test function $f(z_t,S_{1:t})$, averaging $\E[f\mid S_{1:t},y]$ over sampled regime paths has variance no larger than sampling $(z,S)$ jointly with the same number of particles.
+\end{proposition}
+\proofstart By the law of total variance, $\Var[f]=\E[\Var(f\mid S)]+\Var[\E(f\mid S)]\ge \Var[\E(f\mid S)]$, and given $S$ the conditional expectation is computed exactly by the Kalman recursions \cite{doucet2000rbpf}.
+
+\begin{proposition}[Coverage]\label{prop:cov}
+Under Assumption~\ref{as:exch}, $P\{y\in[\ell-\hat q,u+\hat q]\}\ge 1-\alpha$, also within each calibration group. Without exchangeability, ACI with step $\gamma$ and initial level $\alpha_1$ satisfies $\big|\tfrac1T\sum_{t\le T}\mathrm{err}_t-\alpha\big|\le \frac{\max(\alpha_1,1-\alpha_1)+\gamma}{\gamma T}$.
+\end{proposition}
+\proofstart The first statement is the split-conformal guarantee for CQR scores \cite{romano2019cqr,vovk2005alrw}; restricting to a group preserves exchangeability within it. The second is Proposition~4.1 of \cite{gibbs2021aci}. In the real-data analysis calibration is leave-one-patient-out, which keeps exchangeability at the patient level.
+
+\begin{proposition}[Competing risks]\label{prop:cr}
+$\hat F_{\mathrm{KF}}(h)$ is unbiased for the model's $F_{\mathrm{KF}}(h)$ with standard error at most $1/(2\sqrt M)$. Under independent latent times, treating death as censoring estimates $P(T_{\mathrm{KF}}\le h)$, which is never smaller than $F_{\mathrm{KF}}(h)$.
+\end{proposition}
+\proofstart $\hat F_{\mathrm{KF}}$ is a mean of $M$ independent Bernoulli variables, whose variance is at most $1/(4M)$. The event $\{T_{\mathrm{KF}}\le h,\,T_{\mathrm{KF}}\le T_D\}$ is contained in $\{T_{\mathrm{KF}}\le h\}$ \cite{finegray1999}.
+
+\begin{proposition}[Paired effects]\label{prop:crn}
+For treated and untreated outcomes $Y_a,Y_0$ of one member, $\Var(Y_a-Y_0)=\Var Y_a+\Var Y_0-2\Cov(Y_a,Y_0)$; positive coupling through common random numbers therefore lowers the variance of the estimated effect relative to independent runs \cite{glasserman1992crn}.
+\end{proposition}
+Finally, CRPS is strictly proper \cite{gneiting2007scoring}, so tuning and stacking on CRPS reward calibration and sharpness together.
+
+% ======================================================================================
+\section{Experimental Setup}\label{sec:setup}
+
+\subsection{Protocol}
+The benchmark ran in three rounds. Round~1 exposed two design faults: the action effect entered only through the slope target, and kidney-failure risk was not recalibrated. Both were fixed. Round~2 tested the revised design, and round~3 repeated it on fresh patients and seeds with the design frozen; all simulated numbers below are from round~3. The \nCrit{} acceptance criteria (coverage, subgroup coverage, CRPS against SALT, kidney-failure risk against the KFRE, stacking, what-if error, four stress tests and honest abstention) were written before running and are reported in full.
+
+\subsection{Baselines}
+On simulated data: the covariate prior alone, SALT, SALT-FG with one regime, SALT-FG with three regimes, the stack, and the KFRE for kidney-failure risk. On real data, additionally, all trained LOPO: persistence (last value with other patients' errors by horizon), a linear mixed model with random intercept and slope fitted by REML, gradient-boosted quantile regression with nine quantiles on eleven history features \cite{friedman2001gbm,pedregosa2011sklearn}, SALT-FG with noise adaptation, and an equal pool of the latter and the mixed model.
+
+\subsection{Implementation and verification}
+The engine is written in Python with NumPy; it uses $N=300$--$600$ particles and $M=1500$--$3000$ members. Automated tests check that the filter equals the closed-form Kalman filter with one regime (Fig.~\ref{fig:exact}), that importance sampling keeps population totals unbiased, and that no LOPO baseline can see the held-out patient's future. The forecaster is also exposed as Model Context Protocol tools \cite{mcp2025} so that an assistant can run it locally on a person's own results.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig18_exactness.pdf}
+\caption{Correctness check: with one regime the Rao-Blackwellised filter reproduces the exact Kalman filter's level and slope estimates.}
+\label{fig:exact}
+\end{figure}
+
+% ======================================================================================
+\section{Results and Performance Analysis}\label{sec:results}
+
+\subsection{Forecast accuracy}
+Table~\ref{tab:bench} reports the benchmark. With two years of history SALT-FG reduced CRPS from \crpsSALTtwo{} (SALT) to \crpsFGtwo{}, a paired difference of $-0.277$ (95\% CI $-0.356$ to $-0.205$); with one year, from \crpsSALTone{} to \crpsFGone{}, a difference of $-0.410$ ($-0.519$ to $-0.311$) (Table~\ref{tab:paired}). The gain holds at every horizon (Fig.~\ref{fig:crps}). One and three regimes give similar CRPS, but the three-regime model is better calibrated on kidney failure (calibration slope 1.11 against 0.73 with one year of history). Fig.~\ref{fig:fans} shows forecasts for six patient archetypes.
+
+\begin{table*}[!t]
+\caption{Simulated Benchmark, Round 3 (Frozen Design, 1000 Test Patients). Lower CRPS and Brier Are Better; Coverage Target 80\%}
+\label{tab:bench}
+\centering
+\footnotesize
+\begin{tabular}{@{}l*{4}{r}@{\hspace{14pt}}*{4}{r}@{}}
+\toprule
+& \multicolumn{4}{c}{One year of history} & \multicolumn{4}{c}{Two years of history}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-9}
+Method & CRPS & Cov.\,\% & Brier & AUC & CRPS & Cov.\,\% & Brier & AUC \\
+\midrule
+Prior only & 3.649 & 62.9 & 0.0799 & 0.897 & 3.721 & 62.6 & 0.0995 & 0.885 \\
+SALT & 3.330 & 74.4 & 0.0760 & 0.899 & 3.226 & 71.9 & 0.0962 & 0.894 \\
+SALT-FG (1 regime) & 2.898 & 77.8 & 0.0734 & 0.917 & 2.948 & 74.5 & 0.0821 & 0.913 \\
+SALT-FG (3 regimes) & 2.903 & 79.5 & 0.0732 & 0.917 & 2.945 & 71.7 & 0.0778 & 0.921 \\
+Stack (linear pool) & \textbf{2.881} & 79.6 & 0.0715 & \textbf{0.918} & \textbf{2.932} & 73.4 & 0.0782 & \textbf{0.922} \\
+SALT-FG, recalibrated risk & 2.903 & 79.5 & \textbf{0.0702} & 0.917 & 2.945 & 71.7 & \textbf{0.0776} & 0.921 \\
+SALT-FG + conformal & 2.903 & \textbf{81.0} & 0.0732 & 0.917 & 2.945 & 78.6 & 0.0778 & 0.921 \\
+Stack + conformal & 2.881 & 80.5 & 0.0715 & 0.918 & 2.932 & \textbf{79.0} & 0.0782 & 0.922 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[!htbp]
+\caption{Paired CRPS Difference Against SALT (Patient Bootstrap)}
+\label{tab:paired}
+\centering
+\footnotesize
+\begin{tabular}{@{}llrc@{}}
+\toprule
+History & Method & Difference & 95\% interval \\
+\midrule
+1 y & Prior only & $+0.320$ & [$+0.216$, $+0.431$] \\
+1 y & SALT-FG (1 regime) & $-0.414$ & [$-0.521$, $-0.311$] \\
+1 y & SALT-FG (3 regimes) & $-0.410$ & [$-0.519$, $-0.311$] \\
+1 y & Stack & $-0.431$ & [$-0.530$, $-0.340$] \\
+2 y & Prior only & $+0.514$ & [$+0.368$, $+0.666$] \\
+2 y & SALT-FG (1 regime) & $-0.273$ & [$-0.352$, $-0.206$] \\
+2 y & SALT-FG (3 regimes) & $-0.277$ & [$-0.356$, $-0.205$] \\
+2 y & Stack & $-0.288$ & [$-0.359$, $-0.222$] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\subfloat[CRPS by forecast horizon]{\includegraphics[width=0.49\textwidth]{figures/fig07a_crps_horizon.pdf}}\hfill
+\subfloat[Paired CRPS difference against SALT]{\includegraphics[width=0.49\textwidth]{figures/fig07b_paired_diff.pdf}}
+\caption{Forecast accuracy on the simulated benchmark. SALT-FG is better than SALT at every horizon and with both history lengths; all intervals exclude zero.}
+\label{fig:crps}
+\end{figure*}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig06_archetype_fans.pdf}
+\caption{Forecast fans for six patient archetypes: median, 50\% and 80\% ranges with CKD stage bands.}
+\label{fig:fans}
+\end{figure}
+
+\subsection{Kidney failure against the KFRE}
+Table~\ref{tab:kfre} compares five-year kidney-failure risk. The KFRE, applied as published, under-predicted in this world (mean 0.074 against 0.168 observed with two years of history). SALT-FG with risk recalibrated on the calibration set lowered the Brier score from 0.1157 to 0.0776 and raised the AUC from 0.889 to 0.921, with a calibration slope of 1.07 (Fig.~\ref{fig:kfre}). The comparison sets a recalibrated model against an uncalibrated equation; the KFRE would also improve with recalibration, so the AUC gain is the fairer measure of added discrimination.
+
+\begin{table}[!htbp]
+\caption{Five-Year Kidney Failure: SALT-FG Against the KFRE}
+\label{tab:kfre}
+\centering
+\footnotesize
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Hist. & Method & Pred. & Obs. & Brier & AUC \\
+\midrule
+1 y & KFRE & 0.061 & 0.141 & 0.0941 & 0.900 \\
+1 y & SALT & 0.127 & 0.141 & 0.0760 & 0.899 \\
+1 y & SALT-FG (recal.) & 0.142 & 0.141 & \textbf{0.0702} & \textbf{0.917} \\
+2 y & KFRE & 0.074 & 0.168 & 0.1157 & 0.889 \\
+2 y & SALT & 0.185 & 0.168 & 0.0962 & 0.894 \\
+2 y & SALT-FG (recal.) & 0.177 & 0.168 & \textbf{0.0776} & \textbf{0.921} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig08_kf_vs_kfre.pdf}
+\caption{Five-year kidney-failure risk: discrimination and calibration of SALT-FG, SALT and the KFRE.}
+\label{fig:kfre}
+\end{figure*}
+
+\subsection{Calibration and robustness to shift}
+After conformal calibration the 80\% bands covered 78.1, 82.6, 82.3 and 81.5\% at 0.5, 1, 2 and 3 years with one year of history, and 79.9, 77.9, 76.2 and 80.1\% with two years (Fig.~\ref{fig:cov}a). The value of 76.2\% lies just outside the pre-set 77--83\% range and counts as a failure. Coverage within diabetes subgroups stayed within 72--88\%. Under four shifts (Table~\ref{tab:stress}) raw coverage fell to 50\%, a static conformal band recovered only part of it, and ACI restored 79--80\% (Fig.~\ref{fig:cov}b).
+
+\begin{figure*}[!t]
+\centering
+\subfloat[Raw and conformal coverage by horizon]{\includegraphics[width=0.49\textwidth]{figures/fig09a_coverage.pdf}}\hfill
+\subfloat[Rolling coverage under a mid-stream shift]{\includegraphics[width=0.45\textwidth]{figures/fig09b_aci_shift.pdf}}
+\caption{Calibration. (a) Coverage of the 80\% band before and after conformal calibration. (b) When the data change mid-stream the raw ensemble and the static conformal band drift; ACI returns to the target.}
+\label{fig:cov}
+\end{figure*}
+
+\begin{table}[!htbp]
+\caption{Coverage (\%) of the 80\% Band Under Distribution Shift}
+\label{tab:stress}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.3\columnwidth}rrrr@{}}
+\toprule
+Shift & Raw & Static & ACI & ACI (2nd half) \\
+\midrule
+Noise $\times2$ + 10\% outliers & 50.2 & 57.5 & 79.1 & 80.6 \\
+Assay bias $-5$ & 70.0 & 77.3 & 79.8 & 80.1 \\
+Risk $\times1.4$ & 68.5 & 76.2 & 79.5 & 80.2 \\
+30\% missing results & 75.1 & 81.3 & 80.3 & 79.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablation}
+On a separate ablation set (Table~\ref{tab:ablation}, Fig.~\ref{fig:ablation}) the covariate factor mattered most (CRPS 2.843 to 3.226 without it), then the outlier model (3.060), then the regimes (2.954). Halving or doubling the process noise or the death hazard changed CRPS by less than 0.01, so the model is not fragile to those settings; mis-setting the visit noise moved coverage between 68\% and 84\%, which is exactly what the conformal layer corrects.
+
+\begin{table}[!htbp]
+\caption{Ablation (Separate Evaluation Set)}
+\label{tab:ablation}
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Variant & CRPS & Cov.\,\% & AUC \\
+\midrule
+Full model (3 regimes) & \textbf{2.843} & 76.2 & 0.903 \\
+No outlier model & 3.060 & 70.0 & 0.894 \\
+Regimes disabled & 2.954 & 74.8 & 0.898 \\
+No covariate prior & 3.226 & 72.0 & 0.877 \\
+Covariate prior $\times0.5$ / $\times1.5$ & 2.945 / 2.934 & 75.0 / 75.5 & 0.898 / 0.904 \\
+Visit noise $\times2$ / $\times0.5$ & 2.894 / 2.917 & 83.8 / 68.1 & 0.897 / 0.909 \\
+Process noise $\times2$ / $\times0.5$ & 2.848 / 2.852 & 80.7 / 74.1 & 0.905 / 0.899 \\
+SALT (reference) & 3.381 & 68.9 & 0.876 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig10_ablation.pdf}
+\caption{Ablation: change in CRPS and coverage when each component is removed or mis-set.}
+\label{fig:ablation}
+\end{figure*}
+
+\subsection{What-if forecasts}
+Table~\ref{tab:whatif} lists predicted two-year gains. Blood-pressure control and an SGLT2 inhibitor each added about 0.7 mL/min/1.73\,m$^2$ on average; all four actions together added 1.35 against a true simulated effect of 1.06 (Fig.~\ref{fig:whatif}). The pre-set criterion on the individual effect (mean absolute error below 0.6) failed: the error was 0.79 with one year of history and 0.67 with two, with a correlation of about 0.6 between predicted and true effects. What-if outputs are therefore presented as scenarios, not as personal predictions of benefit.
+
+\begin{table}[!htbp]
+\caption{Predicted Two-Year eGFR Gain by Action}
+\label{tab:whatif}
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Action & Mean & P25 & P75 & Acts in \% \\
+\midrule
+Blood pressure to 125 & 0.70 & 0.00 & 1.18 & 59 \\
+HbA1c to 7\% & 0.13 & 0.00 & 0.00 & 15 \\
+ACR $-35\%$ (RAS blockade) & 0.11 & 0.00 & 0.27 & 40 \\
+SGLT2 inhibitor & 0.69 & 0.26 & 1.01 & 95 \\
+All four & 1.35 & 0.37 & 2.11 & 95 \\
+True effect, all four (sim.) & 1.06 & 0.24 & 1.56 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig11_whatif_accuracy.pdf}
+\caption{Predicted against true individual two-year effect of all four actions in the simulated world.}
+\label{fig:whatif}
+\end{figure}
+
+\subsection{Guard layer}
+The guard abstained on all corrupted inputs (unit errors, stale histories, covariates far outside the population, missing covariates) and on 2.7\% of normal inputs. Among issued forecasts raw coverage was 74.6\%, against 53.0\% over all inputs; 140 of 279 inputs in the honest-abstention test were declined. The pre-set criterion required issued coverage within two points of nominal and failed by 3.4 points.
+
+\begin{figure*}[!t]
+\centering
+\subfloat[Calibration and held-out validation]{\includegraphics[width=0.49\textwidth]{figures/fig16_population_calibration.pdf}}\hfill
+\subfloat[Kidney failure averted by each programme]{\includegraphics[width=0.49\textwidth]{figures/fig17_programme_impact.pdf}}
+\caption{Population model. (a) Model against United States incidence and NHANES age-gradient targets, with Indian incidence held out. (b) Kidney failure averted by each programme over 20 years.}
+\label{fig:pop}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig17b_markov_vs_micro.pdf}
+\caption{Classical Markov cohort model against the SALT-FG microsimulation for India: stage counts over 20 years. The cohort model is fitted on years 1--5 and drifts afterwards.}
+\label{fig:markov}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{Comparative Summary of All Head-to-Head Results}
+\label{tab:summary}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{@{}p{0.22\textwidth}p{0.17\textwidth}p{0.15\textwidth}p{0.15\textwidth}p{0.22\textwidth}@{}}
+\toprule
+Comparison & Strongest competitor & Competitor & SALT-FG & Verdict \\
+\midrule
+CRPS, 1-year history (sim.) & SALT & 3.330 & 2.903 & Better; 95\% CI excludes 0 \\
+CRPS, 2-year history (sim.) & SALT & 3.226 & 2.945 & Better; 95\% CI excludes 0 \\
+5-year kidney failure, Brier (sim.) & KFRE & 0.1157 & 0.0776 & Better (recalibrated vs.\ published) \\
+5-year kidney failure, AUC (sim.) & KFRE & 0.889 & 0.921 & Better \\
+Coverage under four shifts & static conformal & 57.5--81.3\% & 79.1--80.3\% & Better in 3 of 4; comparable with missing results \\
+Ablation & SALT & 3.381 & 2.843 & Better; every component helps \\
+Real CRPS, all patients & Linear mixed model & 8.03 & 7.54 & Lowest; CI includes 0 \\
+Real CRPS, CKD range & SALT & 5.50 & 5.28 & Lowest; CI includes 0 \\
+Real CRPS vs.\ ML baseline & Boosted quantiles & 8.19 / 7.24 & 7.54 / 5.28 & Better; CI excludes 0 in CKD range \\
+Population, held-out India & Bhopal range & 151--232 & 217 & Inside the range \\
+Population vs.\ Markov cohort & Markov cohort & drifts 6--32\% & reference & More faithful to dynamics \\
+Individual what-if error & Pre-set target & $<0.6$ & 0.67--0.79 & Not met \\
+Abstention coverage & Pre-set target & $\ge 78\%$ & 74.6\% & Not met \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Real patients}
+Applied without refitting, SALT-FG had a CRPS of 8.62 on the 18 real patients against 8.83 for SALT and 10.09 for the prior, but its raw 80\% bands covered only 38\% of real results: real hospital eGFR is far noisier than our simulated world. With noise scales adapted LOPO, CRPS fell to \realFG{} and raw coverage rose to 68\%. Table~\ref{tab:real} and Fig.~\ref{fig:real} compare all eight methods. SALT-FG had the lowest CRPS and mean absolute error in both cohorts, and the ranking was unchanged with a second random seed (7.56 against 8.04 for the mixed model). After LOPO conformal calibration all methods except persistence in the CKD range (68\%) reached 76--80\% coverage, so the ranking largely reflects sharpness at comparable reliability. With 18 patients, however, the per-patient intervals against the mixed model, boosting and SALT include zero; the advantage is statistically clear only against the zero-shot engine and the prior.
+
+\begin{table}[!htbp]
+\caption{Real MIMIC-IV Patients: All Learning Methods Trained Leave-One-Patient-Out}
+\label{tab:real}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Method & CRPS & MAE & Raw & Conf. & $\Delta$ vs ours [95\% CI] \\
+\midrule
+\multicolumn{6}{@{}l}{\emph{All 18 patients (1\,733 forecasts)}}\\
+SALT-FG adapted & \textbf{7.54} & \textbf{10.30} & 68 & 79 & -- \\
+SALT-FG + LMM pool & 7.59 & 10.40 & 74 & 79 & $+0.00$ [$-0.33$, $0.32$] \\
+Linear mixed model & 8.03 & 11.05 & 76 & 79 & $-0.37$ [$-1.16$, $0.31$] \\
+Boosted quantiles & 8.19 & 11.23 & 66 & 80 & $-0.51$ [$-2.27$, $1.25$] \\
+SALT-FG zero-shot & 8.62 & 10.57 & 38 & 79 & $-1.54$ [$-2.72$, $-0.65$] \\
+Persistence & 8.64 & 11.80 & 78 & 78 & $-1.04$ [$-2.73$, $0.59$] \\
+SALT & 8.83 & 10.99 & 45 & 79 & $-1.43$ [$-3.86$, $0.49$] \\
+Prior only & 10.09 & 11.60 & 28 & 78 & $-3.04$ [$-5.47$, $-1.02$] \\
+\midrule
+\multicolumn{6}{@{}l}{\emph{CKD range, 8 patients (644 forecasts)}}\\
+SALT-FG adapted & \textbf{5.28} & \textbf{7.16} & 67 & 76 & -- \\
+SALT & 5.50 & 7.34 & 56 & 80 & $-0.73$ [$-1.86$, $0.14$] \\
+Linear mixed model & 6.12 & 8.42 & 79 & 78 & $-0.92$ [$-2.41$, $0.50$] \\
+Boosted quantiles & 7.24 & 9.69 & 55 & 77 & $-1.38$ [$-2.49$, $-0.34$] \\
+\bottomrule
+\end{tabular}
+\\[2pt]\footnotesize{Raw and Conf.: coverage (\%) of the 80\% band before and after LOPO conformal calibration. $\Delta$: mean per-patient CRPS of SALT-FG minus the method (negative favours SALT-FG).}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\subfloat[CRPS of every method on the same forecasts (lower is better)]{\includegraphics[width=0.9\textwidth]{figures/fig12_real_league.pdf}}\\[2pt]
+\subfloat[Per-patient CRPS difference, SALT-FG minus each method, with 95\% bootstrap intervals (green: interval excludes zero)]{\includegraphics[width=0.9\textwidth]{figures/fig21_real_paired_diff.pdf}}
+\caption{Real MIMIC-IV patients: all 18 (left panels) and the 8 in the CKD range (right panels). Every learning method is trained leave-one-patient-out.}
+\label{fig:real}
+\end{figure*}
+
+Fig.~\ref{fig:real12} shows twelve real trajectories with calibrated bands and the regime probabilities as each result arrived; 80 of 105 later results (76\%) fell inside the calibrated 80\% band. The largest miss (patient 1) is a rise to about 100 after a history between 57 and 85, consistent with recovery from acute injury, which no forecaster of chronic decline anticipates. Fig.~\ref{fig:realreg} shows that regime probabilities move with the data but are also tilted by risk factors: stable patients with diabetes can carry 30--40\% probability of the rapid regime, so regime labels should not be read as a diagnosis. Fig.~\ref{fig:cards} places each forecast beside a kidney image matched to the patient's current stage, with the stage now and the forecast stage at two years, as it could be shown to a patient or clinician.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig14_real_forecasts_12.pdf}
+\caption{Twelve real MIMIC-IV kidney trajectories forecast by SALT-FG with leave-one-patient-out calibrated bands. Black: history; red rings: held-out later results; strip below each panel: probability of the slow (green), middle (yellow) and rapid (red) regime as each result arrived.}
+\label{fig:real12}
+\end{figure*}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig15_real_regimes.pdf}
+\caption{Hidden-regime probabilities tracked over time on six real patients.}
+\label{fig:realreg}
+\end{figure}
+
+\begin{figure*}[p]
+\centering
+\includegraphics[width=\textwidth,height=0.88\textheight,keepaspectratio]{figures/fig20_kidney_cards_12.pdf}
+\caption{Kidney cards for the twelve real patients: the SALT-FG forecast and regime strip (left of each card) beside an open-licensed kidney image matched to the current CKD stage (right), with the stage now, the forecast stage at two years and the probability of eGFR below 30 by then. The images illustrate the stage and are not images of these patients; credits as in Fig.~\ref{fig:kidneyimg}.}
+\label{fig:cards}
+\end{figure*}
+
+\subsection{Population model: India, 2024--2044}
+Calibrated on United States incidence (363 per million against 363--386 in the registry) and the NHANES age gradient (eGFR $<60$ in 25.1\% of 70--79-year-olds against 25.3\%), the engine gave 217 new cases of kidney failure per million for India, inside the held-out range of 151--232 (Table~\ref{tab:popcal}, Fig.~\ref{fig:pop}a). Before calibration the engine placed 70\% of 40--59-year-olds below eGFR 60 after twenty years; calibrating on incidence alone hid this, and the age-gradient targets corrected it. About 100 million Indian adults (10.4\%) have CKD in 2024 in this projection, and new kidney failure rises from roughly 0.2--0.3 to 0.7--0.8 million per year as the cohort ages. Table~\ref{tab:prog} and Fig.~\ref{fig:pop}b compare programmes: combined ambitious care averted 45\% of cumulative cases over 20 years, screening with early care 36\%, and SGLT2 inhibitors alone 6\% because few people are eligible, though with the fewest people treated per case averted (10).
+
+\begin{table}[!htbp]
+\caption{Population Calibration and Held-Out Validation}
+\label{tab:popcal}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.48\columnwidth}rr@{}}
+\toprule
+Target & Real & Model \\
+\midrule
+US kidney failure (per million per year) & 363--386 & 363 \\
+eGFR $<60$ at 60--69 (pseudo-cohort) & 8.7\% & 11.2\% \\
+eGFR $<60$ at 70--79 (pseudo-cohort) & 25.3\% & 25.1\% \\
+Mean eGFR at 60--69 / 70--79 & 82.1 / 71.6 & 83.8 / 71.2 \\
+\textbf{India incidence (held out)} & \textbf{151--232} & \textbf{217} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\caption{Programmes for India, 2024--2044 (Millions, 10--90\% Range)}
+\label{tab:prog}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{0.34\columnwidth}rrrr@{}}
+\toprule
+Programme & Cum. KF & Averted & Treated & Per case \\
+\midrule
+S0 Status quo & 11.25 (9.53--13.51) & -- & -- & -- \\
+S1 BP + RAS (60\%) & 8.08 (6.78--9.34) & 3.17 (28\%) & 97 & 32 \\
+S2 SGLT2 (50\%) & 10.55 (8.89--12.76) & 0.70 (6\%) & 6 & 10 \\
+S3 Screening + care & 7.18 (6.14--8.38) & 4.06 (36\%) & 57 & 14 \\
+S4 Ambitious combined & 6.18 (5.28--7.29) & 5.07 (45\%) & 129 & 26 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\emph{Classical Markov cohort model.} Fitted on the same first five years, the stage-based Markov cohort model of Section~\ref{sec:pop} under-predicted year-20 counts in G3a, G3b and G4 by 31\%, 32\% and 27\%, kidney failure by 6\% and deaths by 17\% relative to the microsimulation (Fig.~\ref{fig:markov}). The drift comes from its fixed transition matrix: as the cohort ages and more people sit in faster regimes, real transition rates rise, which a memoryless stage chain cannot follow.
+
+
+
+\subsection{Comparative summary}
+Table~\ref{tab:summary} collects every head-to-head comparison in one place and states, for each, whether SALT-FG is better, comparable, or not better. It is better on every accuracy comparison we ran, and in most of them the difference is statistically clear; it does not meet the two pre-set targets on the individual treatment effect and on abstention coverage, and its real-data lead over the strongest baselines is not yet statistically established.
+
+
+
+\subsection{Pre-set criteria}
+Table~\ref{tab:criteria} summarises round~3. Of \nCrit{} criteria, \nPass{} passed; the four failures are the what-if error with both history lengths, one coverage value with two years of history (76.2\% against 77--83\%), and honest abstention.
+
+\begin{table}[!htbp]
+\caption{Pre-Set Acceptance Criteria, Round 3 (Frozen Design)}
+\label{tab:criteria}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{0.55\columnwidth}cc@{}}
+\toprule
+Criterion & 1 y & 2 y \\
+\midrule
+Conformal coverage 77--83\% at every horizon & Pass & Fail \\
+Subgroup coverage 72--88\% & Pass & Pass \\
+SALT-FG CRPS better than SALT (CI excludes 0) & Pass & Pass \\
+Stack CRPS better than SALT & Pass & Pass \\
+Kidney-failure risk better than KFRE & Pass & Pass \\
+Stack no worse than best member & Pass & Pass \\
+What-if effect MAE $<0.6$ & Fail & Fail \\
+\midrule
+ACI coverage under four shifts & \multicolumn{2}{c}{Pass (4 of 4)} \\
+Honest abstention (issued coverage) & \multicolumn{2}{c}{Fail} \\
+\midrule
+\textbf{Total} & \multicolumn{2}{c}{\textbf{15 passed, 4 failed}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+% ======================================================================================
+\section{Discussion}\label{sec:discussion}
+
+\subsection{Why the combination works}
+Three mechanisms explain most of the gain. The covariate factor gives a sensible slope before the history speaks and produced the largest single improvement in the ablation. The outlier component stops one acute value from rewriting the trend; this matters more on real data, where the adapted model chose a higher outlier probability than the simulated fit. The hidden regimes let a person's pace change without forcing the slope to drift, and mainly improve calibration of kidney-failure risk rather than average error. The conformal layer then turns a sharp but sometimes over-confident model into one that states its coverage, which on real data was the difference between 38\% and 79\%.
+
+\subsection{Positioning against prior work}
+On the evidence in Tables~\ref{tab:related}, \ref{tab:matrix} and \ref{tab:summary}, SALT-FG is, to our knowledge, the first CKD forecaster that combines a calibrated eGFR trajectory distribution with hidden progression regimes, death competing with kidney failure, paired what-if forecasts, distribution-free coverage, abstention and a population projection in a single model, and in our experiments it achieved the lowest forecast error of the compared methods on both simulated and real data. The evidence does not yet show that it is more accurate than every published method: no shared real cohort exists on which it, a recalibrated KFRE, joint models and deep models have been compared.
+
+\subsection{Limitations and threats to validity}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Sample size.} Eighteen real patients cannot establish superiority; intervals against the strongest baselines include zero.
+\item \textbf{Simulator dependence.} Most evidence comes from a world we built. It is mis-specified on purpose but cannot reveal failures it does not contain.
+\item \textbf{Design revisions.} Two faults were fixed after round~1; round~3 used fresh data with the design frozen.
+\item \textbf{Assumed effects.} Action effects come from trials \cite{brenner2001renaal,heerspink2020dapa,perkovic2019credence,herrington2023empa}; the individual what-if criterion failed.
+\item \textbf{Missing covariates.} The real data lack blood pressure and usually albuminuria, so the covariate factor works with defaults there.
+\item \textbf{Population model.} It uses United States covariate patterns re-weighted to India's age and sex, a closed cohort and assumed treatment effects; sex-specific results are unreliable.
+\item \textbf{Reporting.} A full TRIPOD+AI checklist \cite{collins2024tripodai} applies once a real development and validation cohort is available.
+\end{enumerate}
+
+\subsection{Clinical and practical implications}
+A forecast that says ``eGFR 30 in two years, 80\% range 22--38, kidney failure before death in 12\% of futures, and two units higher with an SGLT2 inhibitor'' is more useful in a consultation than a single risk. Because the guard refuses implausible input and the bands state their coverage, the tool can be placed before non-specialists with less risk of false precision. The model runs locally in seconds and is exposed through the Model Context Protocol, so an assistant can run it on a person's own results without sending them elsewhere.
+
+% ======================================================================================
+\section{Conclusion}\label{sec:conclusion}
+We presented SALT-FG, a switching state-space forecaster of kidney function that brings together hidden progression regimes, robust observation, exact-where-possible inference, competing outcomes, paired what-if forecasts, conformal calibration and abstention, and that scales from one patient to a national population with the same equations. In a deliberately mis-specified benchmark it improved on a trajectory baseline and on the KFRE, meeting 15 of 19 pre-set criteria and reporting the four failures. On real patients it had the lowest error of eight methods, and the population model reproduced held-out Indian incidence where a classical Markov cohort model drifted. The next step is a large real longitudinal cohort with measured blood pressure and albuminuria, on which a recalibrated KFRE, joint models and deep models are compared on the same patients.
+
+\section*{Data Availability and Ethics}
+NHANES, the MIMIC-IV Clinical Database Demo (Open Database License) and the registry figures are public; no new human data were collected and no identifiable information was used. Simulated data and all result files can be regenerated from the code, which is available from the authors on request.
+
+\section*{Acknowledgment}
+The authors thank the maintainers of NHANES, MIMIC-IV and PhysioNet for open data, and the authors of the open-licensed kidney images.
+
+\FloatBarrier
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

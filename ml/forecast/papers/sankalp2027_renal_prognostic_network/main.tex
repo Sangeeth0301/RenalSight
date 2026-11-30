@@ -192,12 +192,6 @@ Parameters are fitted by maximising the particle marginal likelihood and refined
 \section{Experiments}
 The simulator differs from the model on purpose: Student-$t$ noise, informative gaps, accelerating decline below 30, a frailty effect, different regime dynamics and a Gompertz death hazard; each patient is simulated with and without treatment. Nineteen acceptance criteria were fixed before the final, frozen-design round. From the MIMIC-IV demonstration database \cite{johnson2023mimiciv,johnson2023demo}, 18 patients gave 1\,733 forecasts (8 patients and 644 forecasts in the CKD range). Baselines are the covariate prior alone; a shrinkage-trend baseline, which blends that prior slope with the patient's least-squares slope without regimes, outliers or calibration \cite{efron1977stein}; the KFRE; persistence; a linear mixed model; gradient-boosted quantiles \cite{friedman2001gbm,pedregosa2011sklearn}; and a pool of the proposed network with the mixed model. All real-data learners are trained leave-one-patient-out. Table~\ref{tab:data} lists the data. The fitted model has regime persistence 0.935 per quarter, regime offsets 0.15, $-0.88$ and $-1.78$, visit-noise variance 4.86 and outlier probability 0.072.
 
-\begin{figure*}[!t]
-\centering
-\includegraphics[width=\textwidth]{figures/fig19_kidney_strip.pdf}
-\caption{Chronic kidney disease on ultrasound (US), CT and histology, used to illustrate CKD stage in the patient-facing output. Credits (Wikimedia Commons): (a)--(c) K.~L.~Hansen, M.~B.~Nielsen and C.~Ewertsen, CC BY 4.0; (d) S.~Fruitsmaak, CC BY-SA 3.0; (e) M.~H\"aggstr\"om, CC0; (f) KGH, CC BY-SA 3.0.}
-\label{fig:kidney}
-\end{figure*}
 
 \begin{table}[!htb]
 \caption{Data Used in This Study}
